@@ -25,6 +25,7 @@ it('prefers the explicitly configured Specflow Jira URL over the Agent connectio
   await write(configPath, stringify({ mcp_servers: { 'example-jira': server('https://agent-jira.example.test/jira') } }));
   const result = await discoverAgentJira(profile(configPath), { home, env: { ...env, SPECFLOW_JIRA_BASE_URL: 'https://custom-jira.example.test/instance' } });
   expect(result.config?.instanceUrl).toBe('https://custom-jira.example.test/instance');
+  expect(result.config?.env?.JIRA_BASE_URL).toBe('https://custom-jira.example.test/instance');
 });
 it.each(['http://jira.example.test', 'https://user:pass@jira.example.test', 'https://jira.example.test?token=private', 'https://jira.example.test#fragment'])
   ('rejects unsafe Jira instance URL %s', async baseUrl => {

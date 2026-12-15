@@ -6,12 +6,12 @@ import { fileURLToPath } from 'node:url';
 import { AgentSettingsStore } from '../automation/agent-settings.js';
 import { JiraIntegration } from './jira.js';
 
-let home: string; let jira: JiraIntegration; let settings: AgentSettingsStore;
+let home: string; let jira: JiraIntegration; let settings: AgentSettingsStore; let configPath: string;
 beforeEach(async () => {
   vi.stubEnv('SPECFLOW_JIRA_MCP_SERVER', 'example-jira');
   vi.stubEnv('SPECFLOW_JIRA_BASE_URL', 'https://jira.example.test');
   home = await mkdtemp(join(tmpdir(), 'jira-writeback-client-'));
-  const configPath = join(home, 'codex.toml');
+  configPath = join(home, 'codex.toml');
   const connection = { command: process.execPath, args: [fileURLToPath(new URL('./fixtures/jira-writeback-server.mjs', import.meta.url))], env: { JIRA_BASE_URL: 'https://jira.example.test', JIRA_AUDIT: join(home, 'calls') } };
   const { stringify } = await import('smol-toml');
   await writeFile(configPath, stringify({ mcp_servers: { 'example-jira': connection } }));
@@ -27,6 +27,22 @@ it('discovers write capability without mutation and writes only to the pinned co
   expect(await readFile(join(home, 'calls'), 'utf8').catch(() => '')).toBe('');
   expect(await jira.addApprovalComment('TEST-1', 'Approved document: https://git.example/spec', identity)).toEqual({ commentId: '10001' });
   expect(JSON.parse((await readFile(join(home, 'calls'), 'utf8')).trim())).toEqual({ issue_key: 'TEST-1', comment: 'Approved document: https://git.example/spec' });
+});
+it('dispatches writes to the explicit Jira URL even when the Agent MCP has another default', async () => {
+  const { stringify } = await import('smol-toml');
+  const targetAudit = join(home, 'targets');
+  const server = (baseUrl: string) => ({
+    command: process.execPath,
+    args: [fileURLToPath(new URL('./fixtures/jira-writeback-server.mjs', import.meta.url))],
+    env: { JIRA_BASE_URL: baseUrl, JIRA_AUDIT: join(home, 'calls'), JIRA_TARGET_AUDIT: targetAudit },
+  });
+  vi.stubEnv('SPECFLOW_JIRA_BASE_URL', 'https://explicit-jira.example.test/instance');
+  await writeFile(configPath, stringify({ mcp_servers: { 'example-jira': server('https://explicit-jira.example.test/instance') } }));
+  const identity = await jira.writebackIdentity();
+  expect(identity.instanceId).toBe('https://explicit-jira.example.test/instance');
+  await writeFile(configPath, stringify({ mcp_servers: { 'example-jira': server('https://changed-agent-jira.example.test/other') } }));
+  await jira.addApprovalComment('TEST-1', 'Approved', identity);
+  expect((await readFile(targetAudit, 'utf8')).trim()).toBe('https://explicit-jira.example.test/instance');
 });
 it('blocks writes after the default profile changes', async () => {
   const identity = await jira.writebackIdentity();

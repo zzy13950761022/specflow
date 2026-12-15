@@ -19,6 +19,7 @@ server.registerTool('transition_issue', { inputSchema: { issue_key: z.string(), 
 });
 server.registerTool('add_comment', { inputSchema: { issue_key: z.string(), comment: z.string() } }, async ({ issue_key, comment }) => {
   if (process.env.JIRA_AUDIT) appendFileSync(process.env.JIRA_AUDIT, JSON.stringify({ issue_key, comment }) + String.fromCharCode(10));
+  if (process.env.JIRA_TARGET_AUDIT) appendFileSync(process.env.JIRA_TARGET_AUDIT, process.env.JIRA_BASE_URL + String.fromCharCode(10));
   if (issue_key === 'AUTH-1') return { isError: true, content: [{ type: 'text', text: 'AUTH_REQUIRED private-cookie' }] };
   if (issue_key === 'DENIED-1') return { isError: true, content: [{ type: 'text', text: 'HTTP 403 private-token' }] };
   if (issue_key === 'WAIT-1') await new Promise(resolve => setTimeout(resolve, 5000));
