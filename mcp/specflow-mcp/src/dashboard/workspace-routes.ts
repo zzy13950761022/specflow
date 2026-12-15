@@ -1,0 +1,83 @@
+import type { FastifyInstance } from 'fastify';
+import { z } from 'zod';
+import type { AppCore } from '../core/app-core.js';
+import { StageIdSchema } from '../core/schemas.js';
+import type { FlowTarget } from '../workspace/models.js';
+import { pickFolder } from './folder-picker.js';
+import { AddPresetRepoSchema } from '../workspace/preset-management.js';
+import { RemovePresetRepoSchema } from '../workspace/preset-schema.js';
+import { SaveTemplateSchema, TemplateOperationSchema, TemplateRequestIdSchema, TemplateError } from '../workspace/template-schema.js';
+import { DeliveryAcceptanceSchema, JiraMappingSchema } from '../workspace/jira-milestones.js';
+import { RevisionReviewCommentSchema } from '../workspace/revision-comments.js';
+import { JiraSpecConflictError } from '../workspace/jira-spec-conflict.js';
+const Decision = z.object({ stageId: StageIdSchema, expectedRevision: z.number().int().min(0), comment: z.string().optional(), eventId: z.string().optional(), profileId: z.string().optional(), jiraBindingVersion: z.string().min(1).max(200).optional() });
+const Phase = z.enum(['artifact', 'plan', 'implementation', 'reports']);
+const ReadingLanguage = z.enum(['en', 'zh-CN']).optional();
+const StartDecision = Decision.extend({ expectedPhase: Phase, requestId: z.string().trim().min(1).max(200) });
+const ReviewDecision = Decision.extend({ expectedPhase: Phase, expectedDigest: z.string().regex(/^[a-f0-9]{64}$/), reviewComments: z.array(RevisionReviewCommentSchema).min(1).optional() });
+const ReportDecision = z.object({ expectedDigest: z.string().regex(/^[a-f0-9]{64}$/), expectedReviewId: z.string(), expectedRevision: z.number().int().min(0), codeFingerprint: z.string(), verdict: z.enum(['approved', 'rejected', 'needs_revision']), comment: z.string().optional(), profileId: z.string().optional(), jiraBindingVersion: z.string().min(1).max(200).optional() });
+type Params = { specId: string; remoteId: string; repoId: string; subtaskId: string; stageId: string };
+export function registerWorkspaceRoutes(server: FastifyInstance, app: AppCore) {
+  const workspace = app.workspace;
+  const route = (method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', url: string, action: (request: { params: Params; body: unknown; query: Record<string, string> }) => Promise<unknown>) => server.route<{ Params: Params; Body: unknown; Querystring: Record<string, string> }>({ method, url: '/api/workspace' + url, handler: async (request, reply) => { try { return await action(request); } catch (error) {
+    if (error instanceof TemplateError) return reply.code(error.statusCode).send({ error: error.message, requestId: error.requestId, publication: error.publication });
+    if (error instanceof JiraSpecConflictError) return reply.code(error.statusCode).send({ error: error.message, code: error.code, ticketId: error.ticketId, existingSpecs: error.existingSpecs });
+    return reply.code(400).send({ error: (error as Error).message });
+  } } });
+  route('GET', '/centers', () => workspace.listCenters());
+  route('POST', '/centers', request => workspace.addCenter(z.object({ name: z.string().trim().min(1), url: z.string().min(1), branch: z.string().min(1), rootDir: z.string().default('/specflow') }).parse(request.body)));
+  route('DELETE', '/centers/:remoteId', request => workspace.removeCenter(request.params.remoteId));
+  route('PATCH', '/centers/:remoteId', request => workspace.setShowSpecs(request.params.remoteId, z.object({ showSpecs: z.boolean() }).parse(request.body).showSpecs));
+  route('POST', '/centers/:remoteId/sync', request => workspace.sync(request.params.remoteId));
+  route('POST', '/centers/:remoteId/sync-specs', request => workspace.syncSpecWorkspace(request.params.remoteId));
+  route('POST', '/centers/sync-specs', () => workspace.syncSpecWorkspaces());
+  route('GET', '/centers/:remoteId/templates', request => workspace.templates(request.params.remoteId));
+  route('PUT', '/centers/:remoteId/templates/:stageId', request => workspace.saveTemplate(request.params.remoteId, StageIdSchema.parse(request.params.stageId), SaveTemplateSchema.parse(request.body)));
+  route('POST', '/centers/:remoteId/templates/:stageId/reset', request => workspace.resetTemplate(request.params.remoteId, StageIdSchema.parse(request.params.stageId), TemplateOperationSchema.parse(request.body)));
+  route('POST', '/centers/:remoteId/templates/:stageId/retry', request => workspace.retryTemplate(request.params.remoteId, StageIdSchema.parse(request.params.stageId), z.object({ requestId: TemplateRequestIdSchema }).strict().parse(request.body).requestId));
+  route('GET', '/centers/:remoteId/repositories', request => workspace.repositoryPresets(request.params.remoteId));
+  route('POST', '/centers/:remoteId/repositories', request => workspace.addRepositoryPreset(request.params.remoteId, AddPresetRepoSchema.parse(request.body)));
+  route('POST', '/centers/:remoteId/repositories/:repoId/retry', request => workspace.retryRepositoryInitialization(request.params.remoteId, request.params.repoId));
+  route('POST', '/centers/:remoteId/repositories/:repoId/remove', request => workspace.removeRepositoryPreset(request.params.remoteId, { ...RemovePresetRepoSchema.omit({ repoId: true }).parse(request.body), repoId: request.params.repoId }));
+  route('GET', '/repositories', () => workspace.repositories());
+  route('POST', '/directories/pick', async () => ({ path: await pickFolder() }));
+  route('PUT', '/repositories/:repoId/mapping', request => workspace.setMapping(request.params.repoId, z.object({ path: z.string().min(1) }).parse(request.body).path));
+  route('POST', '/repositories/:repoId/update-cache', request => workspace.updateCodingCache(request.params.repoId));
+  route('GET', '/runner', async () => ({ available: await workspace.runnerAvailable() }));
+  route('GET', '/specs', () => workspace.listSpecs());
+  route('GET', '/jira-specs', request => workspace.findJiraSpecs(z.object({ ticketId: z.string().trim().min(1).max(100) }).strict().parse(request.query).ticketId));
+  route('POST', '/specs', request => workspace.createSpec(z.object({ ticketId: z.string().min(1), title: z.string().min(1), description: z.string().optional(), workflowKind: z.enum(['standard', 'bugfix', 'documentation']).optional(), remoteId: z.string().optional(), autoRun: z.boolean().optional(), profileId: z.string().optional() }).parse(request.body)));
+  route('GET', '/specs/:specId', request => workspace.getSpec(request.params.specId));
+  route('GET', '/specs/:specId/jira-status', request => { const query = z.object({ refresh: z.enum(['true', 'false']).optional() }).strict().parse(request.query); return workspace.jiraStatus.state(request.params.specId, query.refresh === 'true'); });
+  const milestones = '/specs/:specId/jira-milestones';
+  route('GET', milestones, request => workspace.jiraMilestones.state(request.params.specId));
+  route('GET', milestones + '/workflow', request => workspace.jiraMilestones.workflow(request.params.specId));
+  route('PUT', milestones + '/mapping', request => workspace.jiraMilestones.map(request.params.specId, JiraMappingSchema.parse(request.body)));
+  route('POST', milestones + '/accept', request => workspace.jiraMilestones.accept(request.params.specId, DeliveryAcceptanceSchema.parse(request.body)));
+  route('POST', milestones + '/retry', request => workspace.jiraMilestones.retry(request.params.specId, z.object({ jobId: z.string().regex(/^[a-f0-9]{64}$/) }).strict().parse(request.body).jobId));
+  route('POST', milestones + '/refresh', async request => { z.object({}).strict().parse(request.body); await workspace.jiraMilestones.reconcile(request.params.specId); return workspace.jiraMilestones.state(request.params.specId); });
+  route('POST', '/specs/:specId/dev/:repoId', request => workspace.ensureDev(request.params.specId, request.params.repoId));
+  route('POST', '/import-legacy', request => workspace.importLegacy(z.object({ repoPath: z.string().min(1), ticketId: z.string().min(1), remoteId: z.string().optional(), repoId: z.string().optional() }).parse(request.body)));
+  route('POST', '/specs/:specId/e2e', request => workspace.ensureE2e(request.params.specId));
+  for (const scope of ['shared', 'dev', 'e2e'] as const) {
+    const base = '/specs/:specId/' + (scope === 'dev' ? 'dev/:repoId' : scope);
+    const target = (params: Params): FlowTarget => scope === 'dev' ? { specId: params.specId, scope, repoId: params.repoId } : { specId: params.specId, scope };
+    route('GET', base, request => workspace.getFlow(target(request.params)));
+    route('GET', base + '/jira-comments', request => workspace.jiraComments.state(target(request.params)));
+    route('POST', base + '/jira-comments/retry', request => workspace.jiraComments.retry(target(request.params), z.object({ jobId: z.string().regex(/^[a-f0-9]{64}$/) }).strict().parse(request.body).jobId));
+    route('POST', base + '/jira-comments/recover', async request => { z.object({}).strict().parse(request.body); await workspace.jiraComments.state(target(request.params)); await workspace.jiraComments.recover(); return workspace.jiraComments.state(target(request.params)); });
+    route('GET', base + '/artifact', request => workspace.artifact(target(request.params), StageIdSchema.parse(request.query.stageId), ReadingLanguage.parse(request.query.language)));
+    route('GET', base + '/context', request => workspace.context(target(request.params)));
+    route('GET', base + '/history', request => workspace.history(target(request.params), request.query.commit, request.query.path));
+    route('GET', base + '/handoff', request => workspace.handoff(target(request.params)));
+    for (const operation of ['start', 'approve', 'revise', 'reject', 'reopen'] as const) route('POST', base + '/' + operation, request => workspace[operation](target(request.params), (operation === 'start' ? StartDecision : operation === 'reopen' ? Decision.extend({ expectedPhase: Phase }) : ReviewDecision).parse(request.body)));
+    route('POST', base + '/pause', request => workspace.pause(target(request.params), Decision.extend({ expectedPhase: Phase, expectedRunId: z.string().min(1) }).parse(request.body)));
+    route('POST', base + '/retry-approval', request => workspace.retryApproval(target(request.params), z.object({ eventId: z.string() }).parse(request.body).eventId));
+    if (scope === 'dev') {
+      route('GET', base + '/reports', request => workspace.reports(target(request.params), ReadingLanguage.parse(request.query.language)));
+      route('GET', base + '/reports/:subtaskId', request => workspace.report(target(request.params), request.params.subtaskId));
+      route('POST', base + '/reports/:subtaskId/review', request => workspace.reviewReport(target(request.params), request.params.subtaskId, ReportDecision.parse(request.body)));
+      route('POST', base + '/reports/review-all', request => { const body = ReportDecision.omit({ expectedReviewId: true, codeFingerprint: true, expectedDigest: true }).extend({ reviews: z.array(z.object({ expectedDigest: z.string().regex(/^[a-f0-9]{64}$/), subtaskId: z.string(), expectedReviewId: z.string(), codeFingerprint: z.string() })).min(1) }).parse(request.body); return workspace.reviewReports(target(request.params), body.reviews, body); });
+    }
+  }
+}

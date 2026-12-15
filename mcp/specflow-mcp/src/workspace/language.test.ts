@@ -1,0 +1,150 @@
+import { afterEach, beforeEach, expect, it } from 'vitest';
+import { mkdtemp, rm, writeFile, readFile, readdir } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { WorkspaceApplication, type WorkspaceTurn } from './application.js';
+import { WorkspaceConfig } from './config.js';
+import { AgentSettingsStore } from '../automation/agent-settings.js';
+import { WorkspaceTranslator } from './translation.js';
+import { noMaterialBusinessContext } from '../test-support/business-context.js';
+import { parseReferences } from '../business-context/references.js';
+let home: string;
+let app: WorkspaceApplication;
+const english = (text: string) => text.replaceAll('安装', 'Install').replaceAll('引用说明', 'References')
+  .replaceAll('本阶段未新增外部资料。', 'No external material was added for this stage.')
+  .replaceAll('本阶段未发起外部资料检索，未生成可用检索概念。', 'No external documentation search was started; no usable concepts were generated.')
+  .replaceAll('本阶段不执行外部资料检索，未获得可继承的引用。', 'No external documentation search runs for this stage; no references were inherited.')
+  .replaceAll('未采用原因（选择结果）：', 'Selection reason: ');
+beforeEach(async () => { home = await mkdtemp(join(tmpdir(), 'sf-language-')); });
+afterEach(async () => { await app?.stop(); await rm(home, { recursive: true, force: true }); });
+it('upgrades an unfinished legacy approval before retrying so Chinese prose cannot bypass English publication', async () => {
+  const settings = new AgentSettingsStore(home);
+  await settings.save({ revision: 0, profiles: [{ id: 'fixture', name: 'Fixture', agent: 'codex' }], defaultProfileId: 'fixture' });
+  let fail = true;
+  const translator = new WorkspaceTranslator(async turn => {
+    if (fail) throw new Error('Temporary translation failure');
+    const segments = JSON.parse(turn.prompt.split('Segments:\n')[1]);
+    return { sessionId: 'translation', text: JSON.stringify({ segments: segments.map((s: { id: string; text: string }) => ({ ...s, text: english(s.text) })) }) };
+  });
+  app = new WorkspaceApplication({ config: new WorkspaceConfig(home), agentSettings: settings, translator, businessContext: noMaterialBusinessContext(), executor: { available: async () => true, execute: async () => ({ content: '# 安装 plugin' }) } });
+  await app.initialize(); const spec = await app.createSpec({ ticketId: 'LEGACY-1', title: 'Legacy' });
+  const target = { specId: spec.specId, scope: 'shared' as const };
+  await app.start(target, { stageId: 'spec', expectedRevision: 0 }); await app.whenIdle();
+  await expect(app.approve(target, { stageId: 'spec', expectedRevision: 0 })).rejects.toThrow('Temporary translation failure');
+  const store = (await app.centers.findSpec(spec.specId)).store;
+  const legacy = (await store.listIntents(target))[0]; delete legacy.publication; delete legacy.originalFiles; delete legacy.publicationProfile;
+  await store.saveIntent(target, legacy); fail = false;
+  await app.retryApproval(target, legacy.eventId);
+  expect(parseReferences(await store.readArtifact(target, 'spec.md')).body).toBe('# Install plugin');
+});
+it('publishes Markdown in English, keeps workflow data in English and seeds the approved Chinese reading', async () => {
+  const settings = new AgentSettingsStore(home);
+  await settings.save({ revision: 0, profiles: [{ id: 'fixture', name: 'Fixture', agent: 'codex' }], defaultProfileId: 'fixture', language: 'zh-CN' });
+  let calls = 0;
+  const translator = new WorkspaceTranslator(async turn => {
+    calls++;
+    const segments = JSON.parse(turn.prompt.split('Segments:\n')[1]);
+    return { sessionId: 'translation', text: JSON.stringify({ segments: segments.map((segment: { id: string; text: string }) => ({ ...segment, text: english(segment.text) })) }) };
+  });
+  app = new WorkspaceApplication({ config: new WorkspaceConfig(home), agentSettings: settings, translator, businessContext: noMaterialBusinessContext(), executor: { available: async () => true, execute: async () => ({ content: '# 安装 plugin', acceptanceCriteria: [{ id: 'AC1', given: 'Given', when: 'Action', then: 'Result' }] }) } });
+  await app.initialize(); const spec = await app.createSpec({ ticketId: 'PUBLISH-1', title: '中文标题' });
+  const target = { specId: spec.specId, scope: 'shared' as const };
+  await app.start(target, { stageId: 'spec', expectedRevision: 0 }); await app.whenIdle();
+  await settings.save({ ...await settings.load(), language: 'en' });
+  await app.approve(target, { stageId: 'spec', expectedRevision: 0 });
+  const store = (await app.centers.findSpec(spec.specId)).store;
+  expect(parseReferences(await readFile(join(store.flowPath(target), 'artifacts/spec.md'), 'utf8')).body).toBe('# Install plugin');
+  expect((await store.readFlow(target)).workflow.acceptanceCriteria).toEqual([{ id: 'AC1', given: 'Given', when: 'Action', then: 'Result' }]);
+  expect((await store.readFlow(target)).draft).toBeNull();
+  const intent = (await store.listIntents(target))[0];
+  expect(intent.publication?.status).toBe('ready');
+  expect(parseReferences(Buffer.from(intent.originalFiles![store.flowRelativePath(target) + '/artifacts/spec.md']!, 'base64').toString()).body).toBe('# 安装 plugin');
+  expect(await readdir(store.localPath(target, 'translations/zh-CN'))).not.toHaveLength(0);
+  const archived = await app.artifact(target, 'spec', 'zh-CN');
+  expect(archived.source).toBe('archived');
+  expect(parseReferences(archived.content).body).toBe('# Install plugin');
+  expect(archived.translation).toEqual({ status: 'translated', language: 'zh-CN' });
+  expect(parseReferences(archived.localized!.content).body).toBe('# 安装 plugin');
+  expect(archived.localized?.acceptanceCriteria).toEqual([{ id: 'AC1', given: 'Given', when: 'Action', then: 'Result' }]);
+  expect(calls).toBe(1);
+  expect((await app.getSpec(spec.specId)).metadata.title).toBe('中文标题');
+});
+it('translates only archived content, caches it and keeps metadata, English originals and later drafts intact', async () => {
+  const settings = new AgentSettingsStore(home);
+  await settings.save({ revision: 0, profiles: [{ id: 'fixture', name: 'Fixture', agent: 'codex' }], defaultProfileId: 'fixture' });
+  let requests = 0;
+  const translator = new WorkspaceTranslator(async turn => {
+    requests++;
+    const segments = JSON.parse(turn.prompt.split('Segments:\n')[1]);
+    return { sessionId: 'separate-translation', text: JSON.stringify({ segments: segments.map((segment: { id: string; text: string }) => ({ ...segment, text: segment.text.replace('Install', '安装').replace('草稿条件', '错误译文') })) }) };
+  });
+  app = new WorkspaceApplication({ config: new WorkspaceConfig(home), agentSettings: settings, translator, businessContext: noMaterialBusinessContext(), executor: { available: async () => true, execute: async () => ({ content: 'Install plugin' }) } });
+  await app.initialize();
+  const spec = await app.createSpec({ ticketId: 'CACHE-1', title: '中文标题', description: '原始元数据' });
+  const target = { specId: spec.specId, scope: 'shared' as const };
+  await app.start(target, { stageId: 'spec', expectedRevision: 0 }); await app.whenIdle();
+  await settings.save({ ...await settings.load(), language: 'zh-CN' });
+  expect((await app.artifact(target, 'spec')).source).toBe('draft'); expect(requests).toBe(0);
+  await app.approve(target, { stageId: 'spec', expectedRevision: 0 });
+  const archived = await app.artifact(target, 'spec');
+  expect(parseReferences(archived.content).body).toBe('Install plugin');
+  expect(parseReferences(archived.localized!.content).body).toBe('安装 plugin');
+  expect(archived.translation.status).toBe('translated');
+  const count = requests; await app.artifact(target, 'spec'); expect(requests).toBe(count);
+  const store = (await app.centers.findSpec(spec.specId)).store;
+  expect(await readdir(store.localPath(target, 'translations/zh-CN'))).not.toHaveLength(0);
+  expect(parseReferences(await readFile(join(store.flowPath(target), 'artifacts/spec.md'), 'utf8')).body).toBe('Install plugin');
+  const originalWorkflow = (await store.readFlow(target)).workflow;
+  const localCriteria = [{ id: 'LOCAL', given: '草稿条件', when: '动作', then: '结果' }];
+  await store.saveWorkflow(target, { ...originalWorkflow, acceptanceCriteria: localCriteria });
+  expect((await app.artifact(target, 'spec')).localized?.acceptanceCriteria).toEqual(localCriteria);
+  expect(requests).toBe(count);
+  await store.saveWorkflow(target, originalWorkflow);
+  const history = await app.history(target);
+  expect(parseReferences((await app.history(target, history.approvals[0].commit, 'artifacts/spec.md')).localized!.content).body).toBe('安装 plugin');
+  const beforeWorkflowHistory = requests;
+  const workflowHistory = await app.history(target, history.approvals[0].commit, 'workflow.json');
+  expect(workflowHistory.localized).toBeUndefined();
+  expect(requests).toBe(beforeWorkflowHistory);
+  await settings.save({ ...await settings.load(), language: 'en' });
+  expect((await app.artifact(target, 'spec')).localized).toBeUndefined(); expect(requests).toBe(count);
+  await writeFile(join(store.flowPath(target), 'artifacts/spec.md'), '中文草稿改动');
+  await settings.save({ ...await settings.load(), language: 'zh-CN' });
+  const draft = await app.artifact(target, 'spec'); expect(draft.source).toBe('draft'); expect(draft.content).toBe('中文草稿改动'); expect(draft.localized).toBeUndefined();
+  expect((await app.getSpec(spec.specId)).metadata).toMatchObject({ title: '中文标题', description: '原始元数据' });
+});
+it('loads legacy language as English and saves Chinese without changing profile versions', async () => {
+  const settings = new AgentSettingsStore(home);
+  expect(await settings.load()).toHaveProperty('language', 'en');
+  const first = await settings.save({ revision: 0, profiles: [{ id: 'fixture', name: 'Fixture', agent: 'codex' }], defaultProfileId: 'fixture' });
+  const next = await settings.save({ ...first, language: 'zh-CN' });
+  expect(await settings.load()).toHaveProperty('language', 'zh-CN');
+  expect(next.profiles[0].version).toBe(first.profiles[0].version);
+  await expect(settings.save({ ...next, language: 'de' })).rejects.toThrow();
+});
+it('pins language for a running Start and uses the new language on revision without translating the old draft', async () => {
+  const settings = new AgentSettingsStore(home);
+  await settings.save({ revision: 0, profiles: [{ id: 'fixture', name: 'Fixture', agent: 'codex' }], defaultProfileId: 'fixture', language: 'zh-CN' });
+  let release!: () => void; let started!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const running = new Promise<void>(resolve => { started = resolve; });
+  const turns: WorkspaceTurn[] = [];
+  app = new WorkspaceApplication({ config: new WorkspaceConfig(home), agentSettings: settings, businessContext: noMaterialBusinessContext(), executor: { available: async () => true, execute: async turn => { turns.push(turn); started(); if (turns.length === 1) await gate; return { content: turns.length === 1 ? '# 中文草稿 plugin' : '# English revision' }; } } });
+  await app.initialize(); const spec = await app.createSpec({ ticketId: 'LANG-1', title: '标题', description: '原始描述' });
+  const target = { specId: spec.specId, scope: 'shared' as const };
+  await app.start(target, { stageId: 'spec', expectedRevision: 0 }); await running;
+  try {
+    await settings.save({ ...await settings.load(), language: 'en' });
+    expect(await app.context(target, turns[0].authority)).toHaveProperty('language', 'zh-CN');
+    expect(turns[0].prompt).toContain('Chinese');
+    expect(turns[0].prompt).toContain('structured output fields in English');
+  } finally { release(); }
+  await app.whenIdle();
+  expect(parseReferences((await app.artifact(target, 'spec')).content).body).toBe('# 中文草稿 plugin');
+  expect((await app.handoff(target)).context).toContain('English');
+  const artifact = await app.artifact(target, 'spec');
+  await app.revise(target, { stageId: 'spec', expectedRevision: 0, expectedDigest: artifact.digest, comment: '保留此 comment' }); await app.whenIdle();
+  expect(turns[1].prompt).toContain('English');
+  expect(turns[1].prompt).toContain('保留此 comment');
+  expect((await app.getSpec(spec.specId)).metadata.title).toBe('标题');
+});

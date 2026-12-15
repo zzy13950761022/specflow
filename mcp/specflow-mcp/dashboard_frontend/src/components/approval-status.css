@@ -1,0 +1,24 @@
+.ws-approval-status {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 18px;
+  border: 1px solid #cbdff5;
+  border-radius: 12px;
+  background: #f0f7ff;
+  color: #245a91;
+}
+.ws-approval-icon { display: flex; align-items: center; justify-content: center; flex: none; width: 24px; height: 24px; font-weight: 700; }
+.ws-approval-icon svg { width: 24px; height: 24px; }
+.ws-approval-spinner { animation: ws-approval-spin 1s linear infinite; }
+.ws-approval-copy { flex: 1; min-width: 0; }
+.ws-approval-copy strong { display: block; font-size: 13px; font-weight: 650; }
+.ws-approval-copy p { margin: 4px 0 0; font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
+.ws-approval-status button { flex: none; }
+.ws-approval-status--failed { border-color: #f4cdca; background: #fff6f5; color: #a63029; }
+@keyframes ws-approval-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .ws-approval-spinner { animation: none; } }
+@media (max-width: 640px) {
+  .ws-approval-status { flex-wrap: wrap; align-items: flex-start; padding: 14px; }
+  .ws-approval-status button { margin-left: 36px; }
+}

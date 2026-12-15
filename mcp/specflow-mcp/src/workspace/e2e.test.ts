@@ -1,0 +1,171 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { WorkspaceApplication, type WorkspaceTurn } from './application.js';
+import { WorkspaceConfig } from './config.js';
+import { AgentSettingsStore } from '../automation/agent-settings.js';
+import { runGit } from './git-command.js';
+import { PublicWorkflowSchema, createWorkflow, type FlowTarget } from './models.js';
+import { WorkspaceStore } from './store.js';
+import { noMaterialBusinessContext } from '../test-support/business-context.js';
+
+// Removing the E2E scope, dependency guard or publication isolation breaks these tests.
+describe('spec-level E2E design', { timeout: 30000 }, () => {
+  let home: string; let app: WorkspaceApplication;
+  const turns: WorkspaceTurn[] = [];
+  let hold: { wait: Promise<void>; release(): void; started(turn: WorkspaceTurn): void } | undefined;
+  beforeEach(async () => {
+    home = await mkdtemp(join(tmpdir(), 'specflow-e2e-')); turns.length = 0;
+    const settings = new AgentSettingsStore(home);
+    await settings.save({ revision: 0, defaultProfileId: 'fixture', profiles: [{ id: 'fixture', name: 'Fixture', agent: 'codex', command: process.execPath }] });
+    app = new WorkspaceApplication({ config: new WorkspaceConfig(home), agentSettings: settings, businessContext: noMaterialBusinessContext(), executor: { available: async () => true, execute: async turn => { turns.push(turn); if (hold) { hold.started(turn); await hold.wait; } return { content: '# Test design\n\nAC-1: Given a cart, apply a coupon, expect a discount.', acceptanceCriteria: [{ id: 'AC-1', given: 'A cart', when: 'Apply coupon', then: 'Discount' }] }; } } });
+    await app.initialize();
+  });
+  afterEach(async () => { hold?.release(); hold = undefined; await app.stop(); await rm(home, { recursive: true, force: true }); });
+  async function approveFlow(target: FlowTarget) {
+    while ((await app.getFlow(target)).execution.status !== 'completed') {
+      const view = await app.getFlow(target);
+      await app.start(target, { stageId: view.currentStage.id, expectedRevision: view.currentStage.revision }); await app.whenIdle();
+      const artifact = await app.artifact(target, view.currentStage.id);
+      await app.approve(target, { stageId: view.currentStage.id, expectedRevision: view.currentStage.revision, expectedDigest: artifact.digest });
+    }
+  }
+  it.each(['standard', 'bugfix', 'documentation'] as const)('opens exactly one design stage for %s after shared approval', async workflowKind => {
+    const spec = await app.createSpec({ ticketId: 'E2E-1', title: 'Coupon', workflowKind });
+    const target: FlowTarget = { specId: spec.specId, scope: 'e2e' };
+    expect((await app.listSpecs())[0].e2e).toBeNull();
+    await expect(app.ensureE2e(spec.specId)).rejects.toThrow(/shared/i);
+    await approveFlow({ specId: spec.specId, scope: 'shared' });
+    const view = await app.ensureE2e(spec.specId);
+    expect(view.workflow.stages.map(s => s.id)).toEqual(['e2e_design']);
+    expect(view.workflow.stages[0].skipped).not.toBe(true);
+    expect(view.mapping).toBeNull(); expect(view.execution.status).toBe('ready');
+    expect((await app.ensureE2e(spec.specId)).workflow).toEqual(view.workflow);
+    const count = turns.length;
+    await approveFlow(target);
+    expect(turns).toHaveLength(count + 1);
+    expect(turns.at(-1)?.prompt).toContain('e2e_design');
+    expect(turns.at(-1)?.acceptanceCriteria[0].id).toBe('AC-1');
+    expect((await app.listSpecs())[0].e2e?.completed).toBe(true);
+    const store = (await app.centers.findSpec(spec.specId)).store;
+    expect(await readFile(join(store.flowPath(target), 'artifacts/e2e_design.md'), 'utf8')).toContain('AC-1');
+    const files = await runGit(store.checkout, ['ls-files']);
+    expect(files).toContain('/e2e/workflow.json'); expect(files).not.toContain('localData');
+    expect((await app.getSpec(spec.specId)).dev).toEqual([]);
+  });
+  it('invalidates E2E on shared reopen and explicitly binds the new approved version', async () => {
+    const spec = await app.createSpec({ ticketId: 'STALE-1', title: 'Coupon' });
+    const shared: FlowTarget = { specId: spec.specId, scope: 'shared' };
+    const target: FlowTarget = { specId: spec.specId, scope: 'e2e' };
+    await approveFlow(shared); await app.ensureE2e(spec.specId); await approveFlow(target);
+    await app.reopen(shared, { stageId: 'requirements', expectedRevision: 0, comment: 'Refine requirements' });
+    expect((await app.getFlow(target)).sharedStale).toBe(true);
+    await expect(app.start(target, { stageId: 'e2e_design', expectedRevision: 0 })).rejects.toThrow(/shared/i);
+    await expect(app.reopen(target, { stageId: 'e2e_design', expectedRevision: 0, comment: 'Rebind' })).rejects.toThrow(/shared/i);
+    await approveFlow(shared);
+    await app.reopen(target, { stageId: 'e2e_design', expectedRevision: 0, comment: 'Rebind' });
+    const reopened = await app.getFlow(target);
+    expect(reopened.currentStage.revision).toBe(1); expect(reopened.sharedStale).toBe(false);
+    expect(reopened.execution.status).toBe('ready'); await approveFlow(target);
+  });
+  it('publishes only E2E files, retries a failed push and recovers a remote dependency conflict', async () => {
+    const seed = join(home, 'seed'), bare = join(home, 'center.git'); await mkdir(seed);
+    await runGit(seed, ['init', '-b', 'main']); await writeFile(join(seed, 'README.md'), 'Center');
+    await runGit(seed, ['add', '.']); await runGit(seed, ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.com', 'commit', '-m', 'Seed']);
+    await runGit(home, ['clone', '--bare', seed, bare]);
+    const center = await app.addCenter({ name: 'Remote', url: bare, branch: 'main', rootDir: 'team/specflow' });
+    const spec = await app.createSpec({ ticketId: 'REMOTE-1', title: 'Coupon', remoteId: center.remoteId });
+    const shared: FlowTarget = { specId: spec.specId, scope: 'shared' };
+    const target: FlowTarget = { specId: spec.specId, scope: 'e2e' };
+    await approveFlow(shared); await app.ensureE2e(spec.specId);
+    await app.start(target, { stageId: 'e2e_design', expectedRevision: 0 }); await app.whenIdle();
+    const artifact = await app.artifact(target, 'e2e_design');
+    const hook = join(bare, 'hooks/pre-receive'); await writeFile(hook, '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+    await expect(app.approve(target, { stageId: 'e2e_design', expectedRevision: 0, expectedDigest: artifact.digest })).rejects.toThrow(/push failed/i);
+    const failed = await app.getFlow(target);
+    expect(failed.execution.status).toBe('waiting_review'); expect(failed.pendingApprovals).toHaveLength(1);
+    await rm(hook);
+    await app.retryApproval(target, failed.pendingApprovals[0].eventId);
+    expect((await app.getFlow(target)).execution.status).toBe('completed');
+    const committed = await runGit(bare, ['show', '--pretty=format:', '--name-only', 'main']);
+    expect(committed).toContain('/e2e/workflow.json'); expect(committed).not.toContain('/shared/'); expect(committed).not.toContain('localData');
+    await app.reopen(target, { stageId: 'e2e_design', expectedRevision: 0, comment: 'Improve tests' });
+    await app.start(target, { stageId: 'e2e_design', expectedRevision: 1 }); await app.whenIdle();
+    await writeFile(hook, '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+    await expect(app.approve(target, { stageId: 'e2e_design', expectedRevision: 1 })).rejects.toThrow(/push failed/i);
+    const obsoleteEvent = (await app.getFlow(target)).pendingApprovals[0].eventId;
+    await rm(hook);
+    await app.reopen(shared, { stageId: 'requirements', expectedRevision: 0, comment: 'New requirement' });
+    // Change the contract so the new approved version differs from the existing binding.
+    await app.start(shared, { stageId: 'requirements', expectedRevision: 1 }); await app.whenIdle();
+    const store = (await app.centers.findSpec(spec.specId)).store;
+    await store.writeArtifact(shared, 'requirements.md', 'Changed shared requirements');
+    await app.approve(shared, { stageId: 'requirements', expectedRevision: 1 });
+    await app.sync(center.remoteId);
+    expect((await app.getFlow(target)).conflict).toMatch(/Shared-version dependency conflict/);
+    await expect(app.approve(target, { stageId: 'e2e_design', expectedRevision: 1 })).rejects.toThrow(/shared/i);
+    await app.reopen(target, { stageId: 'e2e_design', expectedRevision: 1, comment: 'Rebind new contract' });
+    const rebound = await app.getFlow(target);
+    expect(rebound.conflict).toBeUndefined(); expect(rebound.sharedStale).toBe(false);
+    expect(rebound.pendingApprovals).toEqual([]);
+    await expect(app.retryApproval(target, obsoleteEvent)).rejects.toThrow(/not found|missing/i);
+    expect(rebound.historyRefs.length).toBeGreaterThan(0);
+    await approveFlow(target);
+    const approved = await app.getFlow(target);
+    const latestShared = (await app.getFlow(shared)).publicWorkflow.sharedVersion;
+    expect(approved.publicWorkflow.sharedVersion).toBe(latestShared);
+    expect(approved.sharedStale).toBe(false);
+  });
+  it('pins the E2E template and rejects output from a stopped run', async () => {
+    const spec = await app.createSpec({ ticketId: 'STOP-1', title: 'Coupon' });
+    await approveFlow({ specId: spec.specId, scope: 'shared' });
+    const target: FlowTarget = { specId: spec.specId, scope: 'e2e' };
+    await app.ensureE2e(spec.specId);
+    const template = (await app.templates('local')).find(t => t.stageId === 'e2e_design')!;
+    await app.saveTemplate('local', 'e2e_design', { requestId: 'original', content: 'Original design {{upstreamArtifact}}', templateDigest: template.templateDigest, expectedBlobs: template.expectedBlobs });
+    const began = new Promise<WorkspaceTurn>(resolve => {
+      let release!: () => void; const wait = new Promise<void>(done => { release = done; });
+      hold = { wait, release, started: resolve };
+    });
+    await app.start(target, { stageId: 'e2e_design', expectedRevision: 0, expectedPhase: 'artifact', requestId: 'first-start' });
+    const turn = await began;
+    const current = (await app.templates('local')).find(t => t.stageId === 'e2e_design')!;
+    await app.saveTemplate('local', 'e2e_design', { requestId: 'updated', content: 'Updated design {{upstreamArtifact}}', templateDigest: current.templateDigest, expectedBlobs: current.expectedBlobs });
+    expect((await app.context(target, turn.authority)).templateSnapshot?.content).toContain('Original design');
+    await app.pause(target, { stageId: 'e2e_design', expectedRevision: 0, expectedPhase: 'artifact', expectedRunId: turn.authority.runId });
+    hold!.release(); hold = undefined; await app.whenIdle();
+    await expect(app.recordOutput(target, turn.authority, { content: 'Late output' })).rejects.toThrow(/authority/i);
+    expect((await app.getFlow(target)).currentStage.artifact).toBeUndefined();
+    await app.start(target, { stageId: 'e2e_design', expectedRevision: 0, expectedPhase: 'artifact', requestId: 'second-start' }); await app.whenIdle();
+    expect(turns.at(-1)?.prompt).toContain('Updated design');
+    const artifact = await app.artifact(target, 'e2e_design');
+    const store = (await app.centers.findSpec(spec.specId)).store;
+    await store.writeArtifact(target, 'e2e_design.md', 'Changed after review');
+    await expect(app.approve(target, { stageId: 'e2e_design', expectedRevision: 0, expectedDigest: artifact.digest })).rejects.toThrow(/digest/i);
+    const latest = await app.artifact(target, 'e2e_design');
+    await app.revise(target, { stageId: 'e2e_design', expectedRevision: 0, expectedDigest: latest.digest, comment: 'Refine cases' }); await app.whenIdle();
+    expect((await app.getFlow(target)).currentStage.revision).toBe(1);
+    const revised = await app.artifact(target, 'e2e_design');
+    await app.reject(target, { stageId: 'e2e_design', expectedRevision: 1, expectedDigest: revised.digest, comment: 'Cover negative cases' }); await app.whenIdle();
+    expect((await app.getFlow(target)).currentStage.revision).toBe(2);
+    expect((await app.getFlow(target)).execution.status).toBe('waiting_review');
+  });
+  it('extends workspace templates without changing scoped validation', async () => {
+    expect((await app.templates('local')).map(t => t.stageId)).toContain('e2e_design');
+    const workflow = createWorkflow({ specId: 'S--id', scope: 'e2e' }, 'v1');
+    expect(PublicWorkflowSchema.safeParse({ ...workflow, repoId: 'unexpected' }).success).toBe(false);
+    expect(PublicWorkflowSchema.safeParse({ ...workflow, currentStageId: 'test' }).success).toBe(false);
+  });
+  it.each(['/', 'team/specflow'])('isolates E2E local data at rootDir %s', async rootDir => {
+    const store = new WorkspaceStore(join(home, 'storage'), rootDir); await store.initialize();
+    const spec = await store.createSpec({ ticketId: 'STORE-1', title: 'Store' });
+    await store.createE2e(spec.specId, 'v1');
+    const target: FlowTarget = { specId: spec.specId, scope: 'e2e' };
+    await store.saveRuntime(target, { status: 'running', runId: 'r1' });
+    expect((await store.readFlow({ specId: spec.specId, scope: 'shared' })).runtime).toBeNull();
+    expect(await store.listFlows()).toContainEqual(target);
+    const prefix = rootDir === '/' ? '' : rootDir + '/';
+    expect(await readFile(join(store.checkout, '.gitignore'), 'utf8')).toContain('/' + prefix + 'specs/*/e2e/localData/');
+  });
+});

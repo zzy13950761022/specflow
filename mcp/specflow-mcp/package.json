@@ -1,0 +1,64 @@
+{
+  "name": "@zzf1sh/specflow-ai",
+  "version": "0.1.0",
+  "description": "Cross-repository specification and development workflows \u2014 shared SPEC / REQUIREMENTS, per-repository Dev, MCP integration and approval dashboard",
+  "type": "module",
+  "bin": {
+    "specflow-ai": "dist/index.js"
+  },
+  "files": [
+    "dist/",
+    "skills/"
+  ],
+  "scripts": {
+    "build": "npm run clean && tsc && npm run build:dashboard",
+    "build:dashboard": "vite build --config dashboard_frontend/vite.config.ts && node scripts/copy-dashboard.mjs",
+    "clean": "rimraf dist",
+    "dev": "tsx src/index.ts",
+    "dev:dashboard": "vite --config dashboard_frontend/vite.config.ts",
+    "start:mcp": "node dist/index.js",
+    "start": "npm run start:dashboard",
+    "start:dashboard": "node dist/index.js --dashboard",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:e2e": "playwright test",
+    "test:frontend": "vitest run --config vitest.frontend.config.ts"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "@fastify/static": "^10.1.2",
+    "@fastify/websocket": "^11.2.0",
+    "@modelcontextprotocol/sdk": "^1.24.3",
+    "chokidar": "^3.5.3",
+    "fastify": "^5.8.5",
+    "react-markdown": "^10.1.0",
+    "react-router-dom": "^6.30.6",
+    "remark-gfm": "^4.0.1",
+    "smol-toml": "^1.9.1",
+    "tough-cookie": "^6.1.1",
+    "turndown": "^7.2.5",
+    "turndown-plugin-gfm": "^1.0.2",
+    "zod": "^3.25.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.58.0",
+    "@tailwindcss/vite": "^4.1.13",
+    "@types/node": "^22.18.1",
+    "@types/react": "^18.3.5",
+    "@types/react-dom": "^18.3.0",
+    "@types/turndown": "^5.0.6",
+    "@types/ws": "^8.18.2",
+    "@vitejs/plugin-react": "^4.3.3",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "rimraf": "^6.0.1",
+    "tailwindcss": "^4.1.13",
+    "tsx": "^4.7.0",
+    "typescript": "^5.7.2",
+    "vite": "^6.4.4",
+    "vitest": "^4.1.11"
+  }
+}

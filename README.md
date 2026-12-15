@@ -188,6 +188,13 @@ src/
     templates.ts        # Template resolution (repo-curated > draft > blueprint)
     template-defaults.ts # Blueprint defaults for all 8 stages
   index.ts              # Entry point (--dashboard flag or MCP stdio)
-dashboard_frontend/     # React + Vite + Tailwind v4 (SAP Joule dark theme)
+dashboard_frontend/     # React + Vite + Tailwind v4 (neutral dark theme)
 e2e/                    # Playwright end-to-end tests
 ```
+
+
+## Standalone Specflow MCP package
+
+The current MCP server and review Dashboard are available as a separate package at [mcp/specflow-mcp](mcp/specflow-mcp/README.md). Its Jira and documentation MCP connections are selected from the active Agent configuration. Jira instances and documentation origins are supplied by the user; documentation retrieval stays disabled until configured.
+
+Build and verify that package from the package directory with npm install, npm test, npx tsc --noEmit, and npm run build.

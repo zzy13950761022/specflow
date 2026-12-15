@@ -155,7 +155,7 @@ export const DeployChecklistItemSchema = z.object({
   id: z.string(),
   description: z.string(),
   checked: z.boolean().default(false),
-  /** Flags items that touch payment or GDPR-scoped data per the SAP blueprint. */
+  /** Flags items that touch payment or GDPR-scoped data per the blueprint. */
   governanceFlag: z.enum(['pci', 'gdpr', 'none']).default('none'),
 });
 

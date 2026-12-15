@@ -115,7 +115,7 @@ export function buildMcpServer(app: AppCore): McpServer {
     'get_stage_prompt',
     {
       description:
-        'Render the SAP prompt for a stage (prefers the repo-curated template, ' +
+        'Render the stage prompt (prefers the repo-curated template, ' +
         'falls back to the blueprint default) with upstream context interpolated.',
       inputSchema: { repoId: z.string(), ticketId: z.string(), stageId: StageIdSchema },
     },

@@ -1,0 +1,11 @@
+.ws-repo-card-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.ws-repo-card-heading h4 { min-width: 0; overflow-wrap: anywhere; }
+.ws-repo-card-actions { display: flex; flex: none; gap: 4px; margin: -4px -4px 0 0; }
+.ws-workspace-dialog .ws-repo-card .ws-repo-card-actions button { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; min-height: 26px; padding: 4px; border: 0; border-radius: 5px; background: transparent; color: #61758c; }
+.ws-workspace-dialog .ws-repo-card .ws-repo-card-actions button:hover { background: #e6effb; color: #0064d9; }
+.ws-workspace-dialog .ws-repo-card .ws-repo-card-actions .ws-repo-remove:hover { background: #fff0f0; color: #bb0000; }
+.ws-workspace-dialog .ws-repo-card .ws-repo-card-actions button:focus-visible { outline: 2px solid #0064d9; outline-offset: 2px; }
+.ws-workspace-dialog .ws-repo-card .ws-repo-card-actions button:disabled { opacity: .45; cursor: default; }
+.ws-repo-card-actions svg { display: block; width: 16px; height: 16px; flex: none; }
+.ws-repo-card p.ws-repo-failure { margin-top: 10px; color: #bb0000; font-size: 11px; }
+.ws-repo-card p.ws-repo-initializing { margin-top: 10px; color: #61758c; font-size: 11px; }

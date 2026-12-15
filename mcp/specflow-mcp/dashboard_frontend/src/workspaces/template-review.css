@@ -1,0 +1,51 @@
+.app-dialog.ws-template-review {
+  width: min(1120px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+}
+.ws-template-review .dialog-header,
+.ws-template-review .dialog-footer { flex-shrink: 0; }
+.ws-template-review-body { flex: 1; min-height: 0; overflow: auto; padding: 20px 24px; }
+.ws-template-review-body > p { margin: 14px 0; color: #526e8b; }
+.ws-template-review .dialog-footer { margin: 0; padding: 16px 24px; gap: 10px; }
+.ws-template-review button.ws-primary { color: white; }
+.ws-template-review .dialog-footer button { min-height: 40px; }
+.ws-template-changes { margin: 18px 0 12px; border: 1px solid #d4e2ef; border-radius: 8px; overflow: hidden; }
+.ws-diff-heading { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; padding: 12px 14px; background: #f5f8fc; border-bottom: 1px solid #d4e2ef; }
+.ws-template-review .ws-diff-heading h3 { margin-right: auto; font-size: 14px; }
+.ws-diff-added { color: #23653c; font-size: 12px; font-weight: 600; }
+.ws-diff-removed { color: #a33333; font-size: 12px; font-weight: 600; }
+.ws-template-changes > p { padding: 14px; }
+.ws-template-changes table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+.ws-diff-gutter { width: 46px; }
+.ws-diff-marker { width: 26px; }
+.ws-template-changes th { padding: 8px 4px; background: #fafcfe; color: #61758c; font-size: 10px; font-weight: 500; text-align: center; border-bottom: 1px solid #e4edf5; }
+.ws-template-changes th:last-child { text-align: left; padding-left: 10px; }
+.ws-template-changes td { padding: 4px 0; vertical-align: top; }
+.ws-diff-number { text-align: right; padding-right: 8px !important; color: #718199; font: 11px/1.8 ui-monospace, monospace; user-select: none; }
+.ws-diff-sign { text-align: center; font: 600 13px/1.7 ui-monospace, monospace; user-select: none; }
+.ws-template-changes td.ws-diff-text { padding: 4px 12px 4px 10px; }
+.ws-diff-text code { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.8 ui-monospace, SFMono-Regular, Consolas, monospace; }
+.ws-template-changes [data-change=added] { background: #edf9f1; color: #235d37; }
+.ws-template-changes [data-change=removed] { background: #fff0f0; color: #963b3b; }
+.ws-template-changes [data-change=context] { background: white; color: #273a50; }
+.ws-template-changes .ws-diff-fold td { padding: 0; }
+.ws-template-review .ws-diff-fold button { display: block; width: 100%; border: 0; border-radius: 0; padding: 9px 14px; text-align: left; background: #eff5fc; color: #3c638f; font-size: 11px; }
+.ws-template-full > summary { cursor: pointer; color: #0064d9; padding: 10px 0; font-weight: 600; font-size: 12px; }
+.ws-template-full > summary:focus-visible { outline: 2px solid #0064d9; outline-offset: 3px; }
+.ws-template-full .ws-template-diff { margin-top: 8px; }
+.ws-template-full pre { margin-top: 8px; }
+@media (max-width: 740px) {
+  .app-dialog.ws-template-review { width: calc(100vw - 20px); max-width: calc(100vw - 20px); max-height: calc(100dvh - 20px); }
+  .ws-template-review-body { padding: 14px; }
+  .ws-template-review .dialog-header { padding: 16px; }
+  .ws-template-review .dialog-header h2 { font-size: 17px; }
+  .ws-template-review .dialog-footer { padding: 12px 14px; }
+  .ws-template-review .dialog-footer button { padding: 9px 12px; font-size: 11px; }
+  .ws-diff-heading { gap: 10px; padding: 10px; }
+  .ws-diff-gutter { width: 32px; }
+  .ws-diff-marker { width: 20px; }
+  .ws-diff-number { font-size: 10px; padding-right: 4px !important; }
+  .ws-template-changes th { font-size: 9px; padding-left: 0; padding-right: 0; }
+  .ws-template-changes td.ws-diff-text { padding-right: 8px; padding-left: 6px; }
+  .ws-diff-text code { font-size: 11px; }
+}

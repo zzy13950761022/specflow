@@ -1,0 +1,15 @@
+::highlight(specflow-comments){background:#ffdf9b;color:#513712;text-decoration:underline;text-decoration-color:#bd8316}
+.ws-annotatable{min-width:0}.ws-comment-hint{font-size:12px;color:var(--ws-muted);margin:0 0 16px}.ws-comment-list{margin-top:20px;border:1px solid var(--ws-border);border-radius:10px;background:#fffcf5;padding:14px;min-width:0}.ws-comment-list h3{margin:0 0 12px;font-size:13px}.ws-comment-list ol{list-style:none;margin:0;padding:0}.ws-comment-list li{display:flex;gap:8px;align-items:flex-start;padding:10px 0;border-top:1px solid var(--ws-border);min-width:0}.ws-comment-list li>div{flex:1;min-width:0}.ws-comment-list p{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;margin:8px 0}.ws-comment-list button{flex-shrink:0}.ws-comment-list blockquote,.ws-comment-dialog blockquote{border-left:3px solid #dfac45;background:#fff5dc;margin:0;padding:10px 12px;white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;max-height:25dvh;overflow:auto}.ws-comment-dialog{max-width:760px!important}.ws-comment-dialog form{min-height:0;display:flex;flex-direction:column}.ws-comment-dialog .dialog-body{overflow:auto}.ws-comment-dialog textarea{resize:vertical;min-height:96px}
+@media(max-width:560px){.ws-comment-list li{flex-wrap:wrap}.ws-comment-list li>div{flex-basis:100%}.ws-comment-dialog blockquote{max-height:20dvh}}
+.ws-history-comments{margin-top:16px;border:1px solid var(--ws-border);border-radius:10px;background:#fffcf5;padding:14px;min-width:0}
+.ws-history-comments>summary{cursor:pointer;font-size:13px;font-weight:600}
+.ws-history-comments ol{list-style:none;margin:12px 0 0;padding:0}
+.ws-history-comments li{padding:12px 0;border-top:1px solid var(--ws-border);min-width:0}
+.ws-history-comment-meta{display:flex;gap:8px;justify-content:space-between;flex-wrap:wrap;font-size:11px;color:var(--ws-muted);margin-bottom:8px}
+.ws-history-comments blockquote{border-left:3px solid #dfac45;background:#fff5dc;margin:0;padding:10px 12px;white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;max-height:25dvh;overflow:auto}
+.ws-history-comments p{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;margin:8px 0}
+.ws-history-comment-feedback{margin:12px 0 16px;padding:0 12px}
+.ws-history-comment-feedback>span{font-size:11px;font-weight:600;color:var(--ws-muted)}
+.ws-history-comment-feedback>p{margin:6px 0 0;line-height:1.6}
+.ws-history-comment-result{padding:8px 12px;background:#f3f7fd;border-radius:6px}
+.ws-history-comment-result>span{font-size:11px;color:var(--ws-muted)}

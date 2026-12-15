@@ -1,0 +1,11 @@
+.ws-jira-status { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 3px; padding: 3px 7px; border: 1px solid #dce4ef; border-radius: 7px; background: white; color: #52617a; font-size: 12px; white-space: nowrap; }
+.ws-jira-status a { display: inline-flex; align-items: center; gap: 5px; color: inherit; text-decoration: none; }
+.ws-jira-status button { display: inline-flex; align-items: center; border: 0; background: transparent; color: inherit; padding: 2px; cursor: pointer; }
+.ws-jira-status button:disabled { cursor: default; opacity: .5; }
+.ws-jira-status-dot { width: 6px; height: 6px; background: currentColor; border-radius: 50%; }
+.ws-jira-status-progress { color: #1261c8; background: #f0f6ff; border-color: #cbdefc; }
+.ws-jira-status-done { color: #11774e; background: #edf8f2; border-color: #cae7d9; }
+.ws-jira-status-unavailable { color: #7b6872; }
+.ws-delivery-evidence { display: grid; gap: 6px; }
+.ws-delivery-confirm { display: flex; align-items: flex-start; gap: 8px; }
+.ws-delivery-confirm input[type="checkbox"] { width: auto; margin-top: 3px; flex: 0 0 auto; }
